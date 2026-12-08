@@ -95,7 +95,10 @@ export default function App() {
   }
 
   return (
-   <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div className="container">
+      <div className="header">
+        <div>
+          <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Shield size={20} color="#34d399" />
             Searsmont Risk — Texas Specialty E&amp;S Dashboard
           </h1>
@@ -110,6 +113,7 @@ export default function App() {
               </span>
             )}
           </div>
+        </div>
 
         {session ? (
           <button className="secondary" onClick={handleLogout}>Sign Out</button>
