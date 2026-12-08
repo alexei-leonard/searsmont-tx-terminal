@@ -13,12 +13,13 @@ const VERTICALS = [
 export default function App() {
   const [session, setSession] = useState(null);
   const [rows, setRows] = useState([]);
+  const [counties, setCounties] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   // Filters
   const [vertical, setVertical] = useState('All Verticals');
-  const [county, setCounty] = useState('');
+  const [county, setCounty] = useState('All Counties');
   const [only90d, setOnly90d] = useState(false);
 
   // Broker login
@@ -32,6 +33,18 @@ export default function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  // Load distinct TX counties once for the dropdown
+  useEffect(() => {
+    supabase
+      .from('tx_counties')
+      .select('business_county')
+      .then(({ data, error }) => {
+        if (!error && data) {
+          setCounties(data.map((c) => c.business_county));
+        }
+      });
+  }, []);
+
   useEffect(() => {
     fetchData();
   }, [session, vertical, county, only90d]);
@@ -39,16 +52,15 @@ export default function App() {
   async function fetchData() {
     setLoading(true);
     const table = session ? 'tx_tdlr_licenses' : 'tx_public_teaser';
+    const today = new Date().toISOString().split('T')[0];
     let query = supabase.from(table).select('*', { count: 'exact' });
 
     if (vertical !== 'All Verticals') {
       query = query.eq('license_type', vertical);
     }
-    if (county.trim()) {
-      query = query.ilike('business_county', `%${county.trim()}%`);
+    if (county !== 'All Counties') {
+      query = query.eq('business_county', county);
     }
-    const today = new Date().toISOString().split('T')[0];
-
     if (only90d) {
       if (session) {
         const plus90 = new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0];
@@ -57,7 +69,6 @@ export default function App() {
         query = query.eq('expiring_90d', true);
       }
     } else {
-      // Hide already-expired licenses by default
       query = query.gte('expiration_date', today);
     }
 
@@ -139,12 +150,10 @@ export default function App() {
           {VERTICALS.map((v) => <option key={v} value={v}>{v}</option>)}
         </select>
 
-        <input
-          type="text"
-          placeholder="Filter by TX County (e.g. DALLAS)..."
-          value={county}
-          onChange={(e) => setCounty(e.target.value)}
-        />
+        <select value={county} onChange={(e) => setCounty(e.target.value)}>
+          <option value="All Counties">All TX Counties ({counties.length})</option>
+          {counties.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
 
         <label className="toggle">
           <input type="checkbox" checked={only90d} onChange={(e) => setOnly90d(e.target.checked)} />
@@ -157,6 +166,7 @@ export default function App() {
           <thead>
             <tr>
               <th>Business Name</th>
+              <th>License #</th>
               <th>Vertical</th>
               <th>County</th>
               <th>Expiration</th>
@@ -166,13 +176,28 @@ export default function App() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={session ? 6 : 4}>Loading Texas TDLR records...</td></tr>
+              <tr><td colSpan={session ? 7 : 5}>Loading Texas TDLR records...</td></tr>
             ) : rows.length === 0 ? (
-              <tr><td colSpan={session ? 6 : 4}>No matching records found.</td></tr>
+              <tr><td colSpan={session ? 7 : 5}>No matching records found.</td></tr>
             ) : (
               rows.map((r) => (
                 <tr key={r.id}>
                   <td><strong>{session ? r.business_name : r.masked_business_name}</strong></td>
+                  <td style={{ fontFamily: 'monospace' }}>
+                    {session ? (
+                      <a
+                        href="https://www.tdlr.texas.gov/LicenseSearch/"
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: '#34d399', textDecoration: 'none' }}
+                        title="Verify on TDLR"
+                      >
+                        {r.license_number}
+                      </a>
+                    ) : (
+                      r.masked_license_number || '—'
+                    )}
+                  </td>
                   <td>{r.license_type}</td>
                   <td>{r.business_county || '—'}</td>
                   <td>
