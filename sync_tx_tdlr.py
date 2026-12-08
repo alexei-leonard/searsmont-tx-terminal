@@ -4,8 +4,8 @@ import requests
 from datetime import datetime
 
 TDLR_ENDPOINT = "https://data.texas.gov/resource/7358-krk7.json"
-SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
-SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+SUPABASE_URL = os.environ["SUPABASE_URL"].strip().rstrip("/")
+SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
 
 TARGET_TYPES = [
     "Elevator Contractor",
@@ -79,17 +79,24 @@ def transform_row(row: dict) -> dict:
 
 def upsert_supabase(records: list[dict], batch_size: int = 500):
     url = f"{SUPABASE_URL}/rest/v1/tx_tdlr_licenses"
+    print(f"Key type detected: {SUPABASE_KEY[:10]}... (len={len(SUPABASE_KEY)})")
+
     headers = {
         "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
         "Content-Type": "application/json",
         "Prefer": "resolution=merge-duplicates",
+        "User-Agent": "searsmont-tx-sync/1.0",
     }
+    # Legacy eyJ... JWT keys need Bearer; new sb_secret_... keys must NOT send Bearer
+    if SUPABASE_KEY.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
 
     for i in range(0, len(records), batch_size):
         chunk = records[i : i + batch_size]
         r = requests.post(url, headers=headers, json=chunk, timeout=60)
-        r.raise_for_status()
+        if not r.ok:
+            print("Supabase error:", r.status_code, r.text)
+            r.raise_for_status()
         print(f"Upserted {min(i + batch_size, len(records))}/{len(records)}")
 
 
