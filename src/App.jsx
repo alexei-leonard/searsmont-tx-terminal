@@ -136,7 +136,7 @@ export default function App() {
         <div className="card">
           <div className="card-label">Data Source</div>
           <div className="card-val" style={{ fontSize: '1.1rem', marginTop: 10 }}>
-            {session ? 'tx_tdlr_licenses' : 'tx_public_teaser'}
+            TDLR Live Feed
           </div>
         </div>
       </div>
