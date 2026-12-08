@@ -1,0 +1,49 @@
+:root {
+  --bg: #0d1412;
+  --panel: #141f1c;
+  --border: #243630;
+  --text: #e6edea;
+  --muted: #8fa39b;
+  --accent: #34d399;
+  --warn: #f59e0b;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.container { max-width: 1280px; margin: 0 auto; padding: 24px; }
+.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+.header h1 { margin: 0; font-size: 1.4rem; letter-spacing: 0.02em; }
+.subtitle { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+.card-label { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
+.card-val { font-size: 1.6rem; font-weight: 700; margin-top: 6px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; align-items: center; }
+select, input[type="text"], input[type="email"], input[type="password"] {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  padding: 8px 12px; border-radius: 6px; font-size: 0.9rem;
+}
+button {
+  background: var(--accent); color: #062118; border: none; padding: 8px 14px;
+  border-radius: 6px; font-weight: 600; cursor: pointer;
+}
+button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; cursor: pointer; }
+
+.table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+tr:hover { background: rgba(255, 255, 255, 0.02); }
+
+.badge { padding: 3px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; background: rgba(52, 211, 153, 0.15); color: var(--accent); }
+.badge.warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+.login-bar { display: flex; gap: 8px; align-items: center; }
