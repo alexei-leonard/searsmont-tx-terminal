@@ -47,14 +47,18 @@ export default function App() {
     if (county.trim()) {
       query = query.ilike('business_county', `%${county.trim()}%`);
     }
+    const today = new Date().toISOString().split('T')[0];
+
     if (only90d) {
       if (session) {
-        const today = new Date().toISOString().split('T')[0];
         const plus90 = new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0];
         query = query.gte('expiration_date', today).lte('expiration_date', plus90);
       } else {
         query = query.eq('expiring_90d', true);
       }
+    } else {
+      // Hide already-expired licenses by default
+      query = query.gte('expiration_date', today);
     }
 
     const { data, count, error } = await query
