@@ -1,0 +1,25 @@
+name: Sync TX TDLR Licenses
+
+on:
+  schedule:
+    - cron: '0 10 * * 1' # Every Monday at 10:00 UTC
+  workflow_dispatch:     # Lets you trigger a manual run anytime
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run TX TDLR sync
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python sync_tx_tdlr.py
