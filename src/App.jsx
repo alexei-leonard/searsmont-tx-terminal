@@ -95,25 +95,21 @@ export default function App() {
   }
 
   return (
-    <div className="container">
-      <div className="header">
-        <div>
-          <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+   <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Shield size={20} color="#34d399" />
-            Searsmont Risk — TX Specialty E&amp;S Ledger
+            Searsmont Risk — Texas Specialty E&amp;S Dashboard
           </h1>
           <div className="subtitle">
             {session ? (
               <span style={{ color: '#34d399' }}>
-                <Unlock size={13} style={{ verticalAlign: 'middle' }} /> Broker Mode: Full PII &amp; Contact Data Unlocked
+                <Unlock size={13} style={{ verticalAlign: 'middle' }} /> Unlocked
               </span>
             ) : (
               <span>
-                <Lock size={13} style={{ verticalAlign: 'middle' }} /> Public Teaser Mode: Names &amp; Contacts Masked
+                <Lock size={13} style={{ verticalAlign: 'middle' }} /> Locked
               </span>
             )}
           </div>
-        </div>
 
         {session ? (
           <button className="secondary" onClick={handleLogout}>Sign Out</button>
