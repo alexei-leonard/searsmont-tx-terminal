@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 from datetime import datetime
 
@@ -23,28 +24,31 @@ def parse_date(mmddccyy: str | None) -> str | None:
         return None
 
 
+def fetch_with_retry(params: dict, retries: int = 3) -> list[dict]:
+    for attempt in range(1, retries + 1):
+        try:
+            r = requests.get(TDLR_ENDPOINT, params=params, timeout=90)
+            r.raise_for_status()
+            return r.json()
+        except requests.RequestException as e:
+            if attempt == retries:
+                raise
+            wait = attempt * 5
+            print(f"Attempt {attempt} failed ({e}). Retrying in {wait}s...")
+            time.sleep(wait)
+    return []
+
+
 def fetch_tdlr_records() -> list[dict]:
-    where_clause = " OR ".join(f"license_type = '{t}'" for t in TARGET_TYPES)
     all_rows = []
-    limit = 1000
-    offset = 0
-
-    while True:
+    for l_type in TARGET_TYPES:
         params = {
-            "$where": where_clause,
-            "$limit": limit,
-            "$offset": offset,
-            "$order": "license_number ASC",
+            "license_type": l_type,
+            "$limit": 5000,
         }
-        r = requests.get(TDLR_ENDPOINT, params=params, timeout=30)
-        r.raise_for_status()
-        batch = r.json()
-        if not batch:
-            break
+        batch = fetch_with_retry(params)
         all_rows.extend(batch)
-        offset += limit
-        print(f"Fetched {len(all_rows)} records...")
-
+        print(f"Fetched {len(batch)} rows for {l_type} (total: {len(all_rows)})")
     return all_rows
 
 
@@ -84,7 +88,7 @@ def upsert_supabase(records: list[dict], batch_size: int = 500):
 
     for i in range(0, len(records), batch_size):
         chunk = records[i : i + batch_size]
-        r = requests.post(url, headers=headers, json=chunk, timeout=30)
+        r = requests.post(url, headers=headers, json=chunk, timeout=60)
         r.raise_for_status()
         print(f"Upserted {min(i + batch_size, len(records))}/{len(records)}")
 
