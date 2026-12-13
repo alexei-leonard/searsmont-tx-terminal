@@ -3,7 +3,10 @@ import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
-const TABLE_NAME = "tx_tdlr_licenses"; // Change if your table is named differently
+const PUBLIC_VIEW = "tx_public_teaser";
+const FULL_TABLE = "tx_tdlr_licenses";
+const PAGE_CHUNK = 1000;
+const DISPLAY_STEP = 250;
 
 const supabase =
   SUPABASE_URL && SUPABASE_ANON_KEY
@@ -11,16 +14,21 @@ const supabase =
     : null;
 
 const THEME = {
-  bg: "#0F1623",
-  surface: "#141D2E",
-  surfaceAlt: "#1B263B",
-  border: "rgba(213, 184, 147, 0.18)",
-  borderStrong: "rgba(213, 184, 147, 0.38)",
-  bronze: "#D5B893",
-  bronzeSoft: "rgba(213, 184, 147, 0.14)",
+  bg: "#0B101D",
+  surface: "#12192B",
+  surfaceAlt: "#19233A",
+  border: "rgba(214, 180, 118, 0.18)",
+  borderStrong: "rgba(214, 180, 118, 0.38)",
+  gold: "#E5C890",
+  goldStrong: "#D6B476",
+  goldSoft: "rgba(214, 180, 118, 0.13)",
+  coral: "#E8836B",
   oxblood: "#7A2329",
   oxbloodSoft: "rgba(122, 35, 41, 0.28)",
   oxbloodText: "#F2A6AC",
+  lapsedBg: "rgba(148, 163, 184, 0.12)",
+  lapsedBorder: "rgba(148, 163, 184, 0.28)",
+  lapsedText: "#94A3B8",
   text: "#F3EFE6",
   muted: "#9AA7BD",
 };
@@ -30,29 +38,69 @@ function cleanStr(val) {
   return String(val).trim().replace(/\.0$/, "");
 }
 
-function normalizeRow(raw, idx) {
-  const name =
-    cleanStr(raw.business_name) ||
-    cleanStr(raw.name) ||
-    cleanStr(raw.entity_name) ||
-    cleanStr(raw.company_name) ||
-    `TDLR Account #${idx + 1}`;
+function parseLocalDate(expRaw) {
+  if (!expRaw) return null;
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(expRaw);
+  if (isoMatch) {
+    const d = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const parsed = new Date(expRaw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
-  const licenseNo =
-    cleanStr(raw.license_number) ||
-    cleanStr(raw.license_no) ||
-    cleanStr(raw.lic_num) ||
-    cleanStr(raw.id) ||
-    "—";
+function computeDaysUntil(dateObj) {
+  if (!dateObj) return null;
+  const now = new Date();
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetLocal = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+  return Math.round((targetLocal.getTime() - todayLocal.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function formatClockLabel(days) {
+  if (days === null) return "—";
+  if (days < -365) return "Expired >1 yr";
+  if (days < 0) return "Lapsed";
+  if (days === 0) return "Expires today";
+  return `${days}d`;
+}
+
+function formatDrawerClock(days) {
+  if (days === null) return "Unavailable";
+  if (days < -365) return `Expired >1 yr (${Math.abs(days)} days ago)`;
+  if (days < 0) return `Lapsed (${Math.abs(days)} days ago)`;
+  if (days === 0) return "Expires today";
+  return `${days} days remaining`;
+}
+
+function formatPhone(raw) {
+  const digits = cleanStr(raw).replace(/\D/g, "");
+  if (digits.length === 10) {
+    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  }
+  return cleanStr(raw) || "—";
+}
+
+function normalizeRow(raw, idx, isAuthenticated) {
+  const name = isAuthenticated
+    ? cleanStr(raw.business_name) ||
+      cleanStr(raw.name) ||
+      cleanStr(raw.entity_name) ||
+      `TDLR Account #${idx + 1}`
+    : cleanStr(raw.masked_business_name) || "LOCKED ***";
+
+  const licenseNo = isAuthenticated
+    ? cleanStr(raw.license_number) || cleanStr(raw.id) || "—"
+    : cleanStr(raw.masked_license_number) || "***";
 
   const vertical =
-    cleanStr(raw.vertical) ||
     cleanStr(raw.license_type) ||
+    cleanStr(raw.vertical) ||
     cleanStr(raw.profession) ||
-    cleanStr(raw.category) ||
     "Specialty E&S";
 
   const countyRaw =
+    cleanStr(raw.business_county) ||
     cleanStr(raw.county) ||
     cleanStr(raw.county_name) ||
     "UNSPECIFIED";
@@ -62,15 +110,15 @@ function normalizeRow(raw, idx) {
     cleanStr(raw.expiration_date) ||
     cleanStr(raw.exp_date) ||
     cleanStr(raw.expires_on) ||
-    cleanStr(raw.expiration) ||
     "";
 
-  const parsedDate = expRaw ? new Date(expRaw) : null;
-  const isValidDate = parsedDate && !Number.isNaN(parsedDate.getTime());
-  const now = new Date();
-  const daysUntilExp = isValidDate
-    ? Math.ceil((parsedDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-    : null;
+  const parsedDate = parseLocalDate(expRaw);
+  const daysUntilExp = computeDaysUntil(parsedDate);
+  const expDate = parsedDate
+    ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, "0")}-${String(
+        parsedDate.getDate()
+      ).padStart(2, "0")}`
+    : expRaw || "—";
 
   return {
     id: raw.id ?? `${licenseNo}-${idx}`,
@@ -78,22 +126,32 @@ function normalizeRow(raw, idx) {
     licenseNo,
     vertical,
     county,
-    expDate: isValidDate ? parsedDate.toISOString().slice(0, 10) : expRaw || "—",
+    expDate,
     daysUntilExp,
-    raw,
+    ownerName: isAuthenticated ? cleanStr(raw.owner_name) : "",
+    businessAddress: isAuthenticated ? cleanStr(raw.business_address) : "",
+    cityStateZip: isAuthenticated ? cleanStr(raw.business_city_state_zip) : "",
+    businessPhone: isAuthenticated ? cleanStr(raw.business_phone) : "",
+    ownerPhone: isAuthenticated ? cleanStr(raw.owner_phone) : "",
   };
 }
 
-function maskName(name) {
-  const parts = name.split(/\s+/).filter(Boolean);
-  if (!parts.length) return "***";
-  return `${parts[0].slice(0, 3).toUpperCase()} ***`;
-}
+function sortRecords(list) {
+  return [...list].sort((a, b) => {
+    const aUpcoming = a.daysUntilExp !== null && a.daysUntilExp >= 0;
+    const bUpcoming = b.daysUntilExp !== null && b.daysUntilExp >= 0;
+    if (aUpcoming && bUpcoming) return a.daysUntilExp - b.daysUntilExp;
+    if (aUpcoming) return -1;
+    if (bUpcoming) return 1;
 
-function maskLicense(lic) {
-  const digits = lic.replace(/[^A-Za-z0-9]/g, "");
-  if (digits.length <= 3) return `***${digits}`;
-  return `***${digits.slice(-3)}`;
+    const aLapsed = a.daysUntilExp !== null && a.daysUntilExp < 0;
+    const bLapsed = b.daysUntilExp !== null && b.daysUntilExp < 0;
+    if (aLapsed && bLapsed) return b.daysUntilExp - a.daysUntilExp;
+    if (aLapsed) return -1;
+    if (bLapsed) return 1;
+
+    return a.name.localeCompare(b.name);
+  });
 }
 
 function exportCsv(rows) {
@@ -103,7 +161,11 @@ function exportCsv(rows) {
     "Vertical",
     "County",
     "Expiration Date",
-    "Days Remaining",
+    "Status / Clock",
+    "Owner Name",
+    "Business Phone",
+    "Address",
+    "City State Zip",
   ];
   const lines = [
     headers.join(","),
@@ -114,7 +176,11 @@ function exportCsv(rows) {
         `"${r.vertical.replace(/"/g, '""')}"`,
         `"${r.county.replace(/"/g, '""')}"`,
         `"${r.expDate}"`,
-        r.daysUntilExp ?? "",
+        `"${formatClockLabel(r.daysUntilExp)}"`,
+        `"${(r.ownerName || "").replace(/"/g, '""')}"`,
+        `"${formatPhone(r.businessPhone).replace(/"/g, '""')}"`,
+        `"${(r.businessAddress || "").replace(/"/g, '""')}"`,
+        `"${(r.cityStateZip || "").replace(/"/g, '""')}"`,
       ].join(",")
     ),
   ];
@@ -128,53 +194,102 @@ function exportCsv(rows) {
 }
 
 export default function App() {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [unlocked, setUnlocked] = useState(true); // Default preview unlocked for live demo clarity
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [errorMsg, setErrorMsg] = useState("");
 
   const [selectedVertical, setSelectedVertical] = useState("ALL");
   const [selectedCounty, setSelectedCounty] = useState("ALL");
   const [expiring90Only, setExpiring90Only] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(DISPLAY_STEP);
   const [activeRow, setActiveRow] = useState(null);
 
+  const isAuthenticated = Boolean(session?.user);
+
   useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
     let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      setSession(data?.session ?? null);
+      setAuthReady(true);
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession ?? null);
+      setActiveRow(null);
+    });
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    let mounted = true;
+
     async function loadData() {
       setLoading(true);
+      setLoadedCount(0);
       setErrorMsg("");
 
       if (!supabase) {
         if (mounted) {
-          setErrorMsg("Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in environment.");
+          setErrorMsg("Terminal data service is not configured.");
           setLoading(false);
         }
         return;
       }
 
-      const { data, error } = await supabase
-        .from(TABLE_NAME)
-        .select("*")
-        .limit(5000);
+      const sourceName = isAuthenticated ? FULL_TABLE : PUBLIC_VIEW;
+      const fetched = [];
+      let from = 0;
+
+      while (mounted) {
+        const { data, error } = await supabase
+          .from(sourceName)
+          .select("*")
+          .order("id", { ascending: true })
+          .range(from, from + PAGE_CHUNK - 1);
+
+        if (!mounted) return;
+
+        if (error) {
+          setErrorMsg(`Unable to load Texas TDLR records: ${error.message}`);
+          setRows([]);
+          setLoading(false);
+          return;
+        }
+
+        if (!data || data.length === 0) break;
+
+        for (let i = 0; i < data.length; i++) {
+          fetched.push(normalizeRow(data[i], fetched.length, isAuthenticated));
+        }
+        setLoadedCount(fetched.length);
+
+        if (data.length < PAGE_CHUNK) break;
+        from += PAGE_CHUNK;
+      }
 
       if (!mounted) return;
-
-      if (error) {
-        setErrorMsg(`Supabase query failed (${TABLE_NAME}): ${error.message}`);
-        setRows([]);
-      } else {
-        const normalized = (data || []).map(normalizeRow);
-        normalized.sort((a, b) => {
-          if (a.daysUntilExp === null && b.daysUntilExp === null) return 0;
-          if (a.daysUntilExp === null) return 1;
-          if (b.daysUntilExp === null) return -1;
-          return a.daysUntilExp - b.daysUntilExp;
-        });
-        setRows(normalized);
-      }
+      setRows(sortRecords(fetched));
+      setVisibleLimit(DISPLAY_STEP);
       setLoading(false);
     }
 
@@ -182,7 +297,11 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [authReady, isAuthenticated]);
+
+  useEffect(() => {
+    setVisibleLimit(DISPLAY_STEP);
+  }, [selectedVertical, selectedCounty, expiring90Only, searchQuery]);
 
   const verticals = useMemo(() => {
     const set = new Set(rows.map((r) => r.vertical).filter(Boolean));
@@ -190,7 +309,11 @@ export default function App() {
   }, [rows]);
 
   const counties = useMemo(() => {
-    const set = new Set(rows.map((r) => r.county).filter(Boolean));
+    const set = new Set(
+      rows
+        .map((r) => r.county)
+        .filter((c) => Boolean(c) && c !== "UNSPECIFIED")
+    );
     return ["ALL", ...Array.from(set).sort()];
   }, [rows]);
 
@@ -199,7 +322,12 @@ export default function App() {
     return rows.filter((r) => {
       if (selectedVertical !== "ALL" && r.vertical !== selectedVertical) return false;
       if (selectedCounty !== "ALL" && r.county !== selectedCounty) return false;
-      if (expiring90Only && (r.daysUntilExp === null || r.daysUntilExp > 90)) return false;
+      if (
+        expiring90Only &&
+        (r.daysUntilExp === null || r.daysUntilExp < 0 || r.daysUntilExp > 90)
+      ) {
+        return false;
+      }
       if (q) {
         const hay = `${r.name} ${r.licenseNo} ${r.vertical} ${r.county}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -210,17 +338,41 @@ export default function App() {
 
   const metrics = useMemo(() => {
     const total = rows.length;
-    const exp30 = rows.filter((r) => r.daysUntilExp !== null && r.daysUntilExp <= 30).length;
-    const exp90 = rows.filter((r) => r.daysUntilExp !== null && r.daysUntilExp <= 90).length;
+    const exp30 = rows.filter(
+      (r) => r.daysUntilExp !== null && r.daysUntilExp >= 0 && r.daysUntilExp <= 30
+    ).length;
+    const exp90 = rows.filter(
+      (r) => r.daysUntilExp !== null && r.daysUntilExp >= 0 && r.daysUntilExp <= 90
+    ).length;
     const verticalCount = Math.max(0, verticals.length - 1);
     const countyCount = Math.max(0, counties.length - 1);
     return { total, exp30, exp90, verticalCount, countyCount };
   }, [rows, verticals, counties]);
 
-  function handleUnlockSubmit(e) {
+  async function handleSignIn(e) {
     e.preventDefault();
-    setUnlocked(true);
+    if (!supabase) return;
+    setAuthBusy(true);
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setAuthBusy(false);
+    if (error) {
+      setAuthError(error.message || "Invalid broker credentials.");
+      return;
+    }
+    setPassword("");
+    setLoginOpen(false);
   }
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+  }
+
+  const displayedRows = filteredRows.slice(0, visibleLimit);
 
   return (
     <div
@@ -247,110 +399,120 @@ export default function App() {
         <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
           <div
             style={{
-              width: "10px",
-              height: "28px",
-              backgroundColor: THEME.bronze,
+              width: "4px",
+              height: "32px",
+              backgroundColor: THEME.goldStrong,
               borderRadius: "2px",
             }}
           />
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <span
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <a
+                href="https://searsmontrisk.com"
                 style={{
                   fontSize: "11px",
                   letterSpacing: "0.14em",
                   textTransform: "uppercase",
-                  color: THEME.bronze,
+                  color: THEME.gold,
                   fontWeight: 700,
+                  textDecoration: "none",
                 }}
               >
-                Searsmont Risk Co.
-              </span>
+                Searsmont Risk
+              </a>
               <span
                 style={{
                   fontSize: "11px",
                   padding: "2px 8px",
                   borderRadius: "4px",
-                  backgroundColor: unlocked ? THEME.bronzeSoft : THEME.oxbloodSoft,
-                  color: unlocked ? THEME.bronze : THEME.oxbloodText,
-                  border: `1px solid ${unlocked ? THEME.borderStrong : THEME.oxblood}`,
+                  backgroundColor: isAuthenticated ? THEME.goldSoft : THEME.oxbloodSoft,
+                  color: isAuthenticated ? THEME.gold : THEME.oxbloodText,
+                  border: `1px solid ${isAuthenticated ? THEME.borderStrong : THEME.oxblood}`,
                   fontWeight: 600,
+                  whiteSpace: "nowrap",
                 }}
               >
-                {unlocked ? "BROKER PREVIEW ACTIVE" : "MASKED / LOCKED"}
+                {isAuthenticated ? "BROKER DESK UNLOCKED" : "MASKED TEASER"}
               </span>
             </div>
             <h1 style={{ margin: "2px 0 0", fontSize: "19px", fontWeight: 700 }}>
-              Texas Specialty E&amp;S Renewal &amp; Licensing Ledger
+              Texas Specialty E&amp;S{" "}
+              <span
+                style={{
+                  fontFamily: "Georgia, 'Times New Roman', serif",
+                  fontStyle: "italic",
+                  fontWeight: 400,
+                  color: THEME.coral,
+                }}
+              >
+                Renewal Ledger
+              </span>
             </h1>
           </div>
         </div>
 
-        <form
-          onSubmit={handleUnlockSubmit}
-          style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}
-        >
-          <input
-            type="email"
-            placeholder="Broker email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={{
-              backgroundColor: THEME.surfaceAlt,
-              color: THEME.text,
-              border: `1px solid ${THEME.border}`,
-              borderRadius: "6px",
-              padding: "7px 10px",
-              fontSize: "12px",
-              width: "165px",
-            }}
-          />
-          <input
-            type="password"
-            placeholder="Access key"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{
-              backgroundColor: THEME.surfaceAlt,
-              color: THEME.text,
-              border: `1px solid ${THEME.border}`,
-              borderRadius: "6px",
-              padding: "7px 10px",
-              fontSize: "12px",
-              width: "130px",
-            }}
-          />
-          <button
-            type="submit"
-            style={{
-              backgroundColor: THEME.bronze,
-              color: THEME.surface,
-              border: "none",
-              borderRadius: "6px",
-              padding: "7px 14px",
-              fontSize: "12px",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            Unlock Full View
-          </button>
-          <button
-            type="button"
-            onClick={() => setUnlocked((v) => !v)}
-            style={{
-              backgroundColor: "transparent",
-              color: THEME.muted,
-              border: `1px solid ${THEME.border}`,
-              borderRadius: "6px",
-              padding: "7px 11px",
-              fontSize: "12px",
-              cursor: "pointer",
-            }}
-          >
-            {unlocked ? "Mask Rows" : "Preview Unmasked"}
-          </button>
-        </form>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          {isAuthenticated ? (
+            <>
+              <span style={{ fontSize: "12px", color: THEME.muted }}>
+                {session.user.email}
+              </span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                style={{
+                  backgroundColor: "transparent",
+                  color: THEME.text,
+                  border: `1px solid ${THEME.borderStrong}`,
+                  borderRadius: "6px",
+                  padding: "7px 13px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError("");
+                  setLoginOpen(true);
+                }}
+                style={{
+                  backgroundColor: THEME.gold,
+                  color: THEME.bg,
+                  border: "none",
+                  borderRadius: "6px",
+                  padding: "8px 15px",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Broker Login
+              </button>
+              <a
+                href="https://searsmontrisk.com/#request-access"
+                style={{
+                  backgroundColor: "transparent",
+                  color: THEME.gold,
+                  border: `1px solid ${THEME.borderStrong}`,
+                  borderRadius: "6px",
+                  padding: "7px 13px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                }}
+              >
+                Request Access
+              </a>
+            </>
+          )}
+        </div>
       </header>
 
       <main style={{ maxWidth: "1360px", margin: "0 auto", padding: "20px 24px 48px" }}>
@@ -358,26 +520,38 @@ export default function App() {
         <section
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
             gap: "12px",
             marginBottom: "18px",
           }}
         >
-          <KpiCard label="Synced TX Records" value={metrics.total.toLocaleString()} sub="TDLR Dataset 7358-krk7" />
+          <KpiCard
+            label="Synced TX Records"
+            value={metrics.total.toLocaleString()}
+            sub="TDLR Dataset 7358-krk7"
+          />
           <KpiCard
             label="Expiring Within 30d"
             value={metrics.exp30.toLocaleString()}
-            sub="Immediate renewal clock"
-            accent={metrics.exp30 > 0 ? "oxblood" : "bronze"}
+            sub="Upcoming 0–30 day window"
+            accent={metrics.exp30 > 0 ? "oxblood" : "gold"}
           />
           <KpiCard
             label="Expiring Within 90d"
             value={metrics.exp90.toLocaleString()}
-            sub="90-day submission window"
-            accent="bronze"
+            sub="Upcoming 0–90 day window"
+            accent="gold"
           />
-          <KpiCard label="Tracked E&S Verticals" value={metrics.verticalCount} sub="Specialty classes" />
-          <KpiCard label="TX Counties & Zones" value={metrics.countyCount} sub="Geographic coverage" />
+          <KpiCard
+            label="Tracked E&S Verticals"
+            value={metrics.verticalCount.toLocaleString()}
+            sub="Specialty classes"
+          />
+          <KpiCard
+            label="TX Counties & Zones"
+            value={metrics.countyCount.toLocaleString()}
+            sub="Geographic coverage"
+          />
         </section>
 
         {/* Filter & Action Bar */}
@@ -398,7 +572,11 @@ export default function App() {
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
             <input
               type="text"
-              placeholder="Search business or license #..."
+              placeholder={
+                isAuthenticated
+                  ? "Search business, license #, county..."
+                  : "Search county or vertical..."
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{
@@ -462,6 +640,7 @@ export default function App() {
                 borderRadius: "6px",
                 backgroundColor: expiring90Only ? THEME.oxbloodSoft : THEME.surfaceAlt,
                 border: `1px solid ${expiring90Only ? THEME.oxblood : THEME.border}`,
+                whiteSpace: "nowrap",
               }}
             >
               <input
@@ -474,30 +653,41 @@ export default function App() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span style={{ fontSize: "12px", color: THEME.muted }}>
-              Showing <strong style={{ color: THEME.bronze }}>{filteredRows.length}</strong> of{" "}
-              {rows.length}
+            <span style={{ fontSize: "12px", color: THEME.muted, whiteSpace: "nowrap" }}>
+              Showing{" "}
+              <strong style={{ color: THEME.gold }}>
+                {displayedRows.length.toLocaleString()}
+              </strong>{" "}
+              of {filteredRows.length.toLocaleString()}
             </span>
             <button
               type="button"
-              onClick={() => exportCsv(filteredRows)}
+              onClick={() => {
+                if (!isAuthenticated) {
+                  setAuthError("");
+                  setLoginOpen(true);
+                  return;
+                }
+                exportCsv(filteredRows);
+              }}
               style={{
                 backgroundColor: THEME.surfaceAlt,
-                color: THEME.bronze,
+                color: THEME.gold,
                 border: `1px solid ${THEME.borderStrong}`,
                 borderRadius: "6px",
                 padding: "8px 13px",
                 fontSize: "12px",
                 fontWeight: 600,
                 cursor: "pointer",
+                whiteSpace: "nowrap",
               }}
             >
-              Export CSV
+              {isAuthenticated ? "Export CSV" : "Sign in to Export"}
             </button>
           </div>
         </section>
 
-        {/* Error or Loading Banner */}
+        {/* Error Banner */}
         {errorMsg && (
           <div
             style={{
@@ -537,25 +727,26 @@ export default function App() {
                   style={{
                     backgroundColor: THEME.surfaceAlt,
                     borderBottom: `1px solid ${THEME.borderStrong}`,
-                    color: THEME.bronze,
+                    color: THEME.gold,
                     fontSize: "11px",
                     letterSpacing: "0.08em",
                     textTransform: "uppercase",
                   }}
                 >
-                  <th style={{ padding: "12px 14px" }}>Business Name</th>
-                  <th style={{ padding: "12px 14px" }}>License #</th>
-                  <th style={{ padding: "12px 14px" }}>E&amp;S Vertical</th>
-                  <th style={{ padding: "12px 14px" }}>County</th>
-                  <th style={{ padding: "12px 14px" }}>Expiration</th>
-                  <th style={{ padding: "12px 14px" }}>Clock</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>Business Name</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>License #</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>E&amp;S Vertical</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>County</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>Expiration</th>
+                  <th style={{ padding: "12px 14px", whiteSpace: "nowrap" }}>Clock</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
                     <td colSpan={6} style={{ padding: "28px", textAlign: "center", color: THEME.muted }}>
-                      Loading live Texas TDLR records from Supabase...
+                      Loading live Texas TDLR records
+                      {loadedCount > 0 ? ` (${loadedCount.toLocaleString()} synced)...` : "..."}
                     </td>
                   </tr>
                 ) : filteredRows.length === 0 ? (
@@ -565,9 +756,28 @@ export default function App() {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.slice(0, 250).map((row) => {
-                    const isUrgent = row.daysUntilExp !== null && row.daysUntilExp <= 30;
+                  displayedRows.map((row) => {
+                    const isLapsed = row.daysUntilExp !== null && row.daysUntilExp < 0;
+                    const isUrgent =
+                      row.daysUntilExp !== null && row.daysUntilExp >= 0 && row.daysUntilExp <= 30;
                     const isSelected = activeRow && activeRow.id === row.id;
+
+                    const pillBg = isLapsed
+                      ? THEME.lapsedBg
+                      : isUrgent
+                      ? THEME.oxbloodSoft
+                      : THEME.goldSoft;
+                    const pillColor = isLapsed
+                      ? THEME.lapsedText
+                      : isUrgent
+                      ? THEME.oxbloodText
+                      : THEME.gold;
+                    const pillBorder = isLapsed
+                      ? THEME.lapsedBorder
+                      : isUrgent
+                      ? THEME.oxblood
+                      : THEME.border;
+
                     return (
                       <tr
                         key={row.id}
@@ -578,34 +788,38 @@ export default function App() {
                           borderBottom: `1px solid ${THEME.border}`,
                         }}
                       >
-                        <td style={{ padding: "11px 14px", fontWeight: 600 }}>
-                          {unlocked ? row.name : maskName(row.name)}
-                        </td>
+                        <td style={{ padding: "11px 14px", fontWeight: 600 }}>{row.name}</td>
                         <td
                           style={{
                             padding: "11px 14px",
                             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                            color: THEME.bronze,
+                            color: THEME.gold,
+                            whiteSpace: "nowrap",
                           }}
                         >
-                          {unlocked ? row.licenseNo : maskLicense(row.licenseNo)}
+                          {row.licenseNo}
                         </td>
                         <td style={{ padding: "11px 14px" }}>{row.vertical}</td>
-                        <td style={{ padding: "11px 14px", color: THEME.muted }}>{row.county}</td>
+                        <td style={{ padding: "11px 14px", color: THEME.muted, whiteSpace: "nowrap" }}>
+                          {row.county}
+                        </td>
                         <td
                           style={{
                             padding: "11px 14px",
                             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                            whiteSpace: "nowrap",
                           }}
                         >
                           <span
                             style={{
+                              display: "inline-block",
                               padding: "3px 8px",
                               borderRadius: "4px",
                               fontSize: "12px",
-                              backgroundColor: isUrgent ? THEME.oxbloodSoft : THEME.bronzeSoft,
-                              color: isUrgent ? THEME.oxbloodText : THEME.bronze,
-                              border: `1px solid ${isUrgent ? THEME.oxblood : THEME.border}`,
+                              whiteSpace: "nowrap",
+                              backgroundColor: pillBg,
+                              color: pillColor,
+                              border: `1px solid ${pillBorder}`,
                             }}
                           >
                             {row.expDate}
@@ -615,10 +829,16 @@ export default function App() {
                           style={{
                             padding: "11px 14px",
                             fontSize: "12px",
-                            color: isUrgent ? THEME.oxbloodText : THEME.muted,
+                            whiteSpace: "nowrap",
+                            fontVariantNumeric: "tabular-nums",
+                            color: isLapsed
+                              ? THEME.lapsedText
+                              : isUrgent
+                              ? THEME.oxbloodText
+                              : THEME.muted,
                           }}
                         >
-                          {row.daysUntilExp === null ? "—" : `${row.daysUntilExp}d`}
+                          {formatClockLabel(row.daysUntilExp)}
                         </td>
                       </tr>
                     );
@@ -627,8 +847,172 @@ export default function App() {
               </tbody>
             </table>
           </div>
+
+          {!loading && filteredRows.length > visibleLimit && (
+            <div
+              style={{
+                padding: "14px 16px",
+                borderTop: `1px solid ${THEME.border}`,
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: "12px",
+                backgroundColor: THEME.surfaceAlt,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + DISPLAY_STEP)}
+                style={{
+                  backgroundColor: "transparent",
+                  color: THEME.gold,
+                  border: `1px solid ${THEME.borderStrong}`,
+                  borderRadius: "6px",
+                  padding: "7px 16px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Load {Math.min(DISPLAY_STEP, filteredRows.length - visibleLimit).toLocaleString()} More
+                ({(filteredRows.length - visibleLimit).toLocaleString()} remaining)
+              </button>
+            </div>
+          )}
         </section>
       </main>
+
+      {/* Broker Login Modal */}
+      {loginOpen && (
+        <div
+          onClick={() => setLoginOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(5, 8, 16, 0.72)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+            zIndex: 60,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(400px, 100%)",
+              backgroundColor: THEME.surface,
+              border: `1px solid ${THEME.borderStrong}`,
+              borderRadius: "10px",
+              padding: "22px",
+              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.6)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span
+                style={{
+                  fontSize: "11px",
+                  letterSpacing: "0.12em",
+                  textTransform: "uppercase",
+                  color: THEME.gold,
+                  fontWeight: 700,
+                }}
+              >
+                Broker Desk Access
+              </span>
+              <button
+                type="button"
+                onClick={() => setLoginOpen(false)}
+                style={{
+                  backgroundColor: "transparent",
+                  color: THEME.muted,
+                  border: `1px solid ${THEME.border}`,
+                  borderRadius: "6px",
+                  padding: "3px 9px",
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            <h2 style={{ margin: "10px 0 6px", fontSize: "18px" }}>Sign in to Unlock TX Ledger</h2>
+            <p style={{ margin: "0 0 16px", fontSize: "13px", color: THEME.muted }}>
+              Unmasks legal business names, full TDLR license numbers, owner contacts, and CSV
+              exports.
+            </p>
+
+            {authError && (
+              <div
+                style={{
+                  backgroundColor: THEME.oxbloodSoft,
+                  border: `1px solid ${THEME.oxblood}`,
+                  color: THEME.oxbloodText,
+                  padding: "9px 12px",
+                  borderRadius: "6px",
+                  fontSize: "12px",
+                  marginBottom: "12px",
+                }}
+              >
+                {authError}
+              </div>
+            )}
+
+            <form onSubmit={handleSignIn} style={{ display: "grid", gap: "10px" }}>
+              <input
+                type="email"
+                required
+                placeholder="Broker email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                style={{
+                  backgroundColor: THEME.surfaceAlt,
+                  color: THEME.text,
+                  border: `1px solid ${THEME.border}`,
+                  borderRadius: "6px",
+                  padding: "10px 12px",
+                  fontSize: "13px",
+                  width: "100%",
+                }}
+              />
+              <input
+                type="password"
+                required
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                style={{
+                  backgroundColor: THEME.surfaceAlt,
+                  color: THEME.text,
+                  border: `1px solid ${THEME.border}`,
+                  borderRadius: "6px",
+                  padding: "10px 12px",
+                  fontSize: "13px",
+                  width: "100%",
+                }}
+              />
+              <button
+                type="submit"
+                disabled={authBusy}
+                style={{
+                  backgroundColor: THEME.gold,
+                  color: THEME.bg,
+                  border: "none",
+                  borderRadius: "6px",
+                  padding: "10px 14px",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: authBusy ? "wait" : "pointer",
+                  marginTop: "4px",
+                }}
+              >
+                {authBusy ? "Authenticating..." : "Unlock Full Desk"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Slide-Out Account Dossier Drawer */}
       {activeRow && (
@@ -653,11 +1037,11 @@ export default function App() {
                 fontSize: "11px",
                 letterSpacing: "0.12em",
                 textTransform: "uppercase",
-                color: THEME.bronze,
+                color: THEME.gold,
                 fontWeight: 700,
               }}
             >
-              Account Dossier
+              Account Brief
             </span>
             <button
               type="button"
@@ -676,9 +1060,7 @@ export default function App() {
             </button>
           </div>
 
-          <h2 style={{ margin: "12px 0 4px", fontSize: "20px" }}>
-            {unlocked ? activeRow.name : maskName(activeRow.name)}
-          </h2>
+          <h2 style={{ margin: "12px 0 4px", fontSize: "20px" }}>{activeRow.name}</h2>
           <p style={{ margin: "0 0 16px", color: THEME.muted, fontSize: "13px" }}>
             {activeRow.vertical} — {activeRow.county}
           </p>
@@ -696,23 +1078,80 @@ export default function App() {
           >
             <div>
               <span style={{ color: THEME.muted }}>License #: </span>
-              <strong style={{ color: THEME.bronze }}>
-                {unlocked ? activeRow.licenseNo : maskLicense(activeRow.licenseNo)}
-              </strong>
+              <strong style={{ color: THEME.gold }}>{activeRow.licenseNo}</strong>
             </div>
             <div>
               <span style={{ color: THEME.muted }}>Expiration Date: </span>
               <strong>{activeRow.expDate}</strong>
             </div>
             <div>
-              <span style={{ color: THEME.muted }}>Renewal Countdown: </span>
-              <strong>
-                {activeRow.daysUntilExp !== null ? `${activeRow.daysUntilExp} days` : "Unavailable"}
-              </strong>
+              <span style={{ color: THEME.muted }}>Renewal Status: </span>
+              <strong>{formatDrawerClock(activeRow.daysUntilExp)}</strong>
             </div>
+
+            {isAuthenticated ? (
+              <>
+                {activeRow.ownerName && (
+                  <div>
+                    <span style={{ color: THEME.muted }}>Owner / Principal: </span>
+                    <strong>{activeRow.ownerName}</strong>
+                  </div>
+                )}
+                {(activeRow.businessPhone || activeRow.ownerPhone) && (
+                  <div>
+                    <span style={{ color: THEME.muted }}>Direct Phone: </span>
+                    <strong>{formatPhone(activeRow.businessPhone || activeRow.ownerPhone)}</strong>
+                  </div>
+                )}
+                {(activeRow.businessAddress || activeRow.cityStateZip) && (
+                  <div>
+                    <span style={{ color: THEME.muted }}>Address: </span>
+                    <strong>
+                      {[activeRow.businessAddress, activeRow.cityStateZip]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </strong>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div
+                style={{
+                  marginTop: "6px",
+                  paddingTop: "10px",
+                  borderTop: `1px solid ${THEME.border}`,
+                  color: THEME.muted,
+                  fontSize: "12px",
+                }}
+              >
+                Full legal entity name, license number, principal contact, phone, and mailing
+                address are server-gated to active broker accounts.
+              </div>
+            )}
           </div>
 
           <div style={{ marginTop: "18px", display: "flex", flexDirection: "column", gap: "10px" }}>
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError("");
+                  setLoginOpen(true);
+                }}
+                style={{
+                  backgroundColor: THEME.gold,
+                  color: THEME.bg,
+                  border: "none",
+                  borderRadius: "6px",
+                  padding: "10px 14px",
+                  fontWeight: 700,
+                  fontSize: "13px",
+                  cursor: "pointer",
+                }}
+              >
+                Sign In to Unlock Account Brief
+              </button>
+            )}
             <a
               href="https://www.tdlr.texas.gov/LicenseSearch/"
               target="_blank"
@@ -720,8 +1159,9 @@ export default function App() {
               style={{
                 display: "block",
                 textAlign: "center",
-                backgroundColor: THEME.bronze,
-                color: THEME.surface,
+                backgroundColor: isAuthenticated ? THEME.gold : THEME.surfaceAlt,
+                color: isAuthenticated ? THEME.bg : THEME.gold,
+                border: isAuthenticated ? "none" : `1px solid ${THEME.borderStrong}`,
                 textDecoration: "none",
                 padding: "10px 14px",
                 borderRadius: "6px",
@@ -738,7 +1178,7 @@ export default function App() {
   );
 }
 
-function KpiCard({ label, value, sub, accent = "bronze" }) {
+function KpiCard({ label, value, sub, accent = "gold" }) {
   const isOxblood = accent === "oxblood";
   return (
     <div
@@ -764,7 +1204,8 @@ function KpiCard({ label, value, sub, accent = "bronze" }) {
         style={{
           fontSize: "24px",
           fontWeight: 700,
-          color: isOxblood ? THEME.oxbloodText : THEME.bronze,
+          fontVariantNumeric: "tabular-nums",
+          color: isOxblood ? THEME.oxbloodText : THEME.gold,
           lineHeight: 1.15,
         }}
       >
