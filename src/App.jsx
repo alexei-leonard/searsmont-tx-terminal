@@ -214,7 +214,8 @@ export default function App() {
   const [visibleLimit, setVisibleLimit] = useState(DISPLAY_STEP);
   const [activeRow, setActiveRow] = useState(null);
 
-  const isAuthenticated = Boolean(session?.user);
+  const [authNotice, setAuthNotice] = useState("");
+  const isAuthenticated = Boolean(session?.user?.app_metadata?.searsmont_broker === true);
 
   useEffect(() => {
     if (!supabase) {
@@ -354,17 +355,17 @@ export default function App() {
     if (!supabase) return;
     setAuthBusy(true);
     setAuthError("");
-    const { error } = await supabase.auth.signInWithPassword({
+    setAuthNotice("");
+    const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      password,
+      options: { shouldCreateUser: false, emailRedirectTo: window.location.origin },
     });
     setAuthBusy(false);
     if (error) {
-      setAuthError(error.message || "Invalid broker credentials.");
+      setAuthError(error.message || "Unable to send login link.");
       return;
     }
-    setPassword("");
-    setLoginOpen(false);
+    setAuthNotice("Magic link sent — check your inbox and click the link to unlock this terminal.");
   }
 
   async function handleSignOut() {
@@ -937,11 +938,28 @@ export default function App() {
               </button>
             </div>
 
-            <h2 style={{ margin: "10px 0 6px", fontSize: "18px" }}>Sign in to Unlock TX Ledger</h2>
+            <h2 style={{ margin: "10px 0 6px", fontSize: "18px" }}>Passwordless Broker Login</h2>
             <p style={{ margin: "0 0 16px", fontSize: "13px", color: THEME.muted }}>
-              Unmasks legal business names, full TDLR license numbers, owner contacts, and CSV
+              Enter your authorized broker email and click the 1-click Magic Link sent to your
+              inbox. Unmasks legal business names, full TDLR licenses, owner contacts, and CSV
               exports.
             </p>
+
+            {authNotice && (
+              <div
+                style={{
+                  backgroundColor: "rgba(16, 185, 129, 0.14)",
+                  border: "1px solid rgba(52, 211, 153, 0.4)",
+                  color: "#6EE7B7",
+                  padding: "9px 12px",
+                  borderRadius: "6px",
+                  fontSize: "12px",
+                  marginBottom: "12px",
+                }}
+              >
+                {authNotice}
+              </div>
+            )}
 
             {authError && (
               <div
@@ -963,25 +981,9 @@ export default function App() {
               <input
                 type="email"
                 required
-                placeholder="Broker email"
+                placeholder="Authorized broker email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                style={{
-                  backgroundColor: THEME.surfaceAlt,
-                  color: THEME.text,
-                  border: `1px solid ${THEME.border}`,
-                  borderRadius: "6px",
-                  padding: "10px 12px",
-                  fontSize: "13px",
-                  width: "100%",
-                }}
-              />
-              <input
-                type="password"
-                required
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
                 style={{
                   backgroundColor: THEME.surfaceAlt,
                   color: THEME.text,
@@ -1007,7 +1009,7 @@ export default function App() {
                   marginTop: "4px",
                 }}
               >
-                {authBusy ? "Authenticating..." : "Unlock Full Desk"}
+                {authBusy ? "Sending link..." : "Send Magic Login Link"}
               </button>
             </form>
           </div>
